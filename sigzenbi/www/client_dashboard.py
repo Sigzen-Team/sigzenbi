@@ -207,6 +207,12 @@ def _is_member(base_url, central_sid):
 def get_context(context):
     context.no_cache = 1
 
+    # Not registered yet: the only useful step is signup. The desk workspace has one
+    # Dashboards shortcut, so this is how an unregistered site reaches registration.
+    from sigzenbi.utils import get_singleton_client_name, redirect_without_port
+    if not get_singleton_client_name():
+        redirect_without_port("/portal/signup")
+
     # Identity: a LIVE ERP session wins over a stale client_session_user cookie.
     # resolve_bi_user re-vouches as the ERP user when they differ (fixes the
     # stale-cookie bleed where switching ERP accounts kept the previous BI session)
@@ -217,6 +223,20 @@ def get_context(context):
 
     # Redirect to client_login if still not logged in (no BI cookies, no vouch-able session)
     if not client_user:
+        # Logged into ERP but not a member of this organization on Central: say so,
+        # instead of bouncing to /desk, which looks like the click did nothing.
+        if frappe.session.user != "Guest":
+            from sigzenbi.utils import system_page
+            if frappe.session.user == "Administrator":
+                body = ("Administrator is a setup account. "
+                        "Please log in with your own account to open dashboards.")
+            else:
+                body = ("Your account is not part of this organization\u2019s SigzenBI. "
+                        "Ask your SigzenBI admin to invite you from Team.")
+            context.central_html = system_page(
+                "You don\u2019t have access to SigzenBI", body,
+                "No access", "warn", actions=(("Back to desk", "/desk", True),))
+            return context
         from sigzenbi.utils import redirect_without_port
         redirect_without_port("/desk")
 
