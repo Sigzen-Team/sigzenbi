@@ -1,9 +1,9 @@
 """Switch: SigzenBI Subscription Settings "Use shared gateway library" (SigzenAI Sprint 02 task 2.2; founder 2026-11-02).
 
-OFF (default): the built-in gateway code below runs exactly as before.
-ON: the SQL check and the member row-security composition come from the shared `sigzen_gateway`
-library (the same code SigzenAI runs). BI keeps its own connection, time cap, full result sets, error
+ON (default since 2026-12-08; a site that never saved the settings counts as ON): the SQL check and the member row-security composition come from the shared `sigzen_gateway`
+library (the same code SigzenAI runs), after the built-in check. BI keeps its own connection, time cap, full result sets, error
 text, and its SHOW / DESCRIBE / information_schema queries.
+OFF: the built-in gateway code below runs exactly as before.
 ON but the library is missing: the built-in path runs and an Error Log is written; a query never
 fails because of the switch. The flag is read on every query, so turning it off is the rollback.
 """
@@ -19,9 +19,12 @@ _missing_logged = False
 
 def enabled():
 	try:
-		return bool(frappe.db.get_single_value("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		# get_single_value reads a missing row as 0; a missing row means "never saved" -> default ON
+		row = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = %s",
+							("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		return True if not row else bool(frappe.utils.cint(row[0][0]))
 	except Exception:
-		return False  # not migrated yet -> OFF
+		return False  # DB not reachable / not migrated -> built-in path (= OFF)
 
 
 def _module(name):
