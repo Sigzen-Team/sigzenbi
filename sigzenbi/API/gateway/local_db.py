@@ -284,6 +284,56 @@ def _normalize_params(params):
 	raise ValueError("params must be a dict, list, or JSON-encoded string.")
 
 
+SETTINGS = "SigzenBI Subscription Settings"
+# FR-BPRV-007: what the admin switch blocks, by ERPNext module, so a new HR DocType is covered too
+ADMIN_BLOCKED_MODULES = ("HR", "Payroll", "Contacts")
+DEFAULT_ROW_LIMIT = 50000      # owner 2026-12-11 (spec FR-BPRV-007); a setting overrides it
+_BLOCKED_KEY = "sigzenbi:admin_blocked_tables"
+_BLOCKED_TTL = 300             # seconds; a new DocType or a switch change counts within 5 minutes
+
+
+def _setting(field):
+	return frappe.db.get_single_value(SETTINGS, field)
+
+
+def forget_limits():
+	frappe.cache().delete_value(_BLOCKED_KEY)
+
+
+def _admin_blocked_tables():
+	tables = frappe.cache().get_value(_BLOCKED_KEY)
+	if tables is None:
+		tables = ["tab" + n.lower() for n in frappe.get_all(
+			"DocType", {"module": ["in", ADMIN_BLOCKED_MODULES]}, pluck="name")]
+		frappe.cache().set_value(_BLOCKED_KEY, tables, expires_in_sec=_BLOCKED_TTL)
+	return set(tables)
+
+
+def blocked_by_admin(sql):
+	"""An error text when the admin blocked HR/payroll/contact data and `sql` reads it, else None.
+	Off by default (owner 2026-12-11): nothing changes until an admin ticks the box."""
+	if not frappe.utils.cint(_setting("block_hr_data")):
+		return None
+	blocked = _admin_blocked_tables()
+	if any(ident.lower() in blocked for ident in _identifiers(sql)):
+		return "This data (HR, payroll or contacts) is blocked by your admin in SigzenBI settings."
+	return None
+
+
+def row_limit():
+	return frappe.utils.cint(_setting("max_query_rows")) or DEFAULT_ROW_LIMIT
+
+
+def _cut(result):
+	"""A result over the row limit keeps its first rows (FR-BPRV-007), never fails the chart."""
+	ok, columns, rows, err, typed = result
+	limit = row_limit()
+	if ok and len(rows) > limit:
+		frappe.logger("sigzenbi_gateway").warning({"event": "rows_cut", "rows": len(rows), "limit": limit})
+		rows = rows[:limit]
+	return ok, columns, rows, err, typed
+
+
 def execute_read_query(sql, params=None):
 	"""
 	Execute a read-only SQL query against the local analytics database.
@@ -291,6 +341,9 @@ def execute_read_query(sql, params=None):
 	"""
 	ok, err = is_read_only_sql(sql)
 	if not ok:
+		return False, [], [], err, []
+	err = blocked_by_admin(sql)
+	if err:
 		return False, [], [], err, []
 
 	try:
@@ -307,10 +360,11 @@ def execute_read_query(sql, params=None):
 			return False, [], [], shared_err, []
 		sql = shared_sql
 
+	# ponytail: the rows are fetched, then cut; a LIMIT pushed into the SQL would spare the database too
 	if config.get("use_frappe_db"):
-		return _execute_via_frappe(sql, query_params)
+		return _cut(_execute_via_frappe(sql, query_params))
 
-	return _execute_via_pymysql(sql, query_params, config)
+	return _cut(_execute_via_pymysql(sql, query_params, config))
 
 
 def _execute_via_frappe(sql, query_params):
