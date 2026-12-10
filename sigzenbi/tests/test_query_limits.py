@@ -46,3 +46,19 @@ class TestQueryLimits(FrappeTestCase):
 	def test_default_limit_is_50000(self):
 		self._set(max_query_rows=0)
 		self.assertEqual(L.row_limit(), 50000)
+
+	def test_quote_or_comment_cannot_hide_a_blocked_table(self):
+		self._set(block_hr_data=1)
+		for sql in ("SELECT '`' AS a, name FROM tabContact WHERE 1 = '`'",
+		            "SELECT /*`*/ name FROM tabContact /*`*/",
+		            'SELECT "`" AS a, name FROM `tabContact` WHERE 1 = "`"'):
+			with self.subTest(sql=sql):
+				self.assertTrue(L.blocked_by_admin(sql))
+
+	def test_negative_limit_means_default(self):
+		self._set(max_query_rows=-5)
+		self.assertEqual(L.row_limit(), 50000)
+
+	def test_double_quoted_table_name_is_blocked(self):
+		self._set(block_hr_data=1)
+		self.assertTrue(L.blocked_by_admin('SELECT name FROM "tabContact"'))

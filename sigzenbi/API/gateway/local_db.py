@@ -315,13 +315,15 @@ def blocked_by_admin(sql):
 	if not frappe.utils.cint(_setting("block_hr_data")):
 		return None
 	blocked = _admin_blocked_tables()
-	if any(ident.lower() in blocked for ident in _identifiers(sql)):
+	# the lexed text: a quote inside a string or comment must not hide a table name
+	if any(ident.lower() in blocked for ident in _identifiers(_scannable_sql(sql))):
 		return "This data (HR, payroll or contacts) is blocked by your admin in SigzenBI settings."
 	return None
 
 
 def row_limit():
-	return frappe.utils.cint(_setting("max_query_rows")) or DEFAULT_ROW_LIMIT
+	n = frappe.utils.cint(_setting("max_query_rows"))
+	return n if n > 0 else DEFAULT_ROW_LIMIT
 
 
 def _cut(result):
@@ -360,7 +362,7 @@ def execute_read_query(sql, params=None):
 			return False, [], [], shared_err, []
 		sql = shared_sql
 
-	# ponytail: the rows are fetched, then cut; a LIMIT pushed into the SQL would spare the database too
+	# ponytail: the frappe path fetches all, then cuts; a LIMIT pushed into the SQL would spare it too
 	if config.get("use_frappe_db"):
 		return _cut(_execute_via_frappe(sql, query_params))
 
@@ -411,7 +413,7 @@ def _execute_via_pymysql(sql, query_params, config):
 			# Cap execution time — see the matching comment in _execute_via_frappe.
 			cursor.execute(f"SET SESSION MAX_STATEMENT_TIME={_query_timeout_seconds()}")
 			cursor.execute(sql, query_params or None)
-			rows = cursor.fetchall()
+			rows = cursor.fetchmany(row_limit() + 1)   # never more than the limit into memory
 			_desc = cursor.description or []
 			columns = [d[0] for d in _desc]
 			columns_typed = [{"name": d[0], "type_code": d[1]} for d in _desc]
