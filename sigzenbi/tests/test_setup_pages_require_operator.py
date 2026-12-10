@@ -56,6 +56,6 @@ class TestSetupPagesRequireOperator(unittest.TestCase):
 	def test_form_config_never_carries_the_real_password(self):
 		"""The value the PAGE renders must not be the site's real credential set."""
 		masked = databasereg._masked_db_config()
-		self.assertEqual(masked["db_password"], "")
+		self.assertNotIn("db_password", masked)
 		self.assertNotEqual(masked["db_name"], frappe.conf.db_name)
 		self.assertNotIn(str(frappe.conf.get("db_password") or "\0"), repr(masked))

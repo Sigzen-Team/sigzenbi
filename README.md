@@ -12,8 +12,9 @@ SigzenBI is a hosted analytics service for ERPNext. This app is the piece that r
 - serves the SigzenBI portal (dashboards, team management, billing, AI chat) on your own
   domain, so your users never leave your site,
 - runs analytics queries **locally, read-only, against your own database** and returns only
-  the result sets — your database is never exposed to the internet and the hub never
-  receives a database credential.
+  the result sets to the hub, which draws the charts — your database is never exposed to
+  the internet. (Today registration also sends the site's database password to the hub;
+  this is being removed, see "How your data is handled".)
 
 ## Requirements
 
@@ -66,8 +67,12 @@ Set per site in `sites/<site>/site_config.json`:
 ## How your data is handled
 
 Queries run on your own bench, read-only, against your own database. The hub sends the SQL
-for a chart and receives rows back; it never holds your database credentials and cannot
-connect to your database. The gateway enforces read-only access in software *and* through a
+for a chart and receives the result rows back to draw it, so chart results do reach the
+SigzenBI hub. The hub cannot connect to your database.
+
+Being fixed (2026-12): today chart results can be cached on the hub for up to 24 hours,
+dashboards are pre-loaded hourly, AI chat answers are stored on the hub, and site
+registration sends the site's database password to the hub. These are being removed. The gateway enforces read-only access in software *and* through a
 `SELECT`-only database user, and refuses queries against Frappe's authentication, session,
 and credential tables.
 
