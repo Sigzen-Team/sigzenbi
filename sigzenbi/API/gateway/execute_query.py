@@ -113,8 +113,8 @@ def trigger_refresh(client_name=None, secret=None):
 			)
 			return _failure(err)
 
-		frappe.enqueue("sigzenbi.API.gateway.poll_jobs.run_materialize", client_name=client_name)
-		return {"queued": True}
+		# Pre-loading chart results to Central was removed (FR-BPRV-004): charts run live.
+		return {"queued": False}
 	except Exception:
 		frappe.log_error(title="Sigzen Gateway trigger_refresh", message=frappe.get_traceback())
 		return _failure("An unexpected error occurred while triggering refresh.")
