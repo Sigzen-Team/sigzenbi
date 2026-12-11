@@ -26,6 +26,9 @@ DEFAULT_GATEWAY_WORKERS = 4
 # How long the listener waits for a free worker before refreshing its heartbeat (the heartbeat
 # TTL is 90 s, and a worker can be busy for minutes).
 SLOT_WAIT_S = 30
+# A replacement started by a stopping loop waits this long for the old one to release its lock:
+# the old one first finishes its ~25 s long-poll and lets running queries post their results.
+HANDOVER_WAIT_S = 60
 
 
 def _gateway_workers():
@@ -198,7 +201,7 @@ def _fetch_active_client_names():
 
 
 
-def _acquire_singleton_lock(client_name):
+def _acquire_singleton_lock(client_name, wait_s=0):
     """Take an EXCLUSIVE, process-lifetime lock for this client_name, or return None.
 
     THE REDIS HEARTBEAT IS NOT A MUTEX, and treating it as one is what put four loops per box
@@ -228,12 +231,19 @@ def _acquire_singleton_lock(client_name):
 
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", client_name or "")
     path = os.path.join(tempfile.gettempdir(), f"sigzen_poll_{frappe.local.site}_{safe}.lock")
+    import time
+
     handle = open(path, "w")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
-        return None
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                handle.close()
+                return None
+            time.sleep(1)
     handle.write(str(os.getpid()))
     handle.flush()
     return handle
@@ -256,7 +266,7 @@ def poll_and_execute_jobs(client_name=None):
     # ONE LOOP PER client_name, enforced by the OS. See _acquire_singleton_lock: the Redis
     # heartbeat below is a liveness hint, not a mutex, and every deploy used to erase it and
     # fork a permanent duplicate. `_lock` must stay referenced for the life of the loop.
-    _lock = _acquire_singleton_lock(client_name)
+    _lock = _acquire_singleton_lock(client_name, wait_s=HANDOVER_WAIT_S)
     if _lock is None:
         frappe.logger("sigzen_gateway").info(
             f"poll loop for '{client_name}' already running elsewhere; this process is exiting."
@@ -295,8 +305,12 @@ def poll_and_execute_jobs(client_name=None):
         # Let running queries finish and post their results before the process exits.
         pool.shutdown(wait=True)
         if stopping.is_set():
-            # So the watchdog starts the replacement at its next tick, not 90 s later.
+            # Start the replacement now: the watchdog runs once per scheduler tick (4 min by
+            # default), and every chart opened meanwhile waited 2 min and came back empty.
+            # The replacement waits for our lock (HANDOVER_WAIT_S), so there is never a second
+            # loop; the heartbeat is cleared so the watchdog still respawns if it fails to start.
             frappe.cache().delete_value(heartbeat_key)
+            _reenqueue(client_name=client_name)
 
 
 def _listen(client_name, heartbeat_key, slots, pool, stopping):
