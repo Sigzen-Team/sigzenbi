@@ -373,6 +373,11 @@ def _listen(client_name, heartbeat_key, slots, pool, stopping):
             resp.raise_for_status()
             data = resp.json().get("message") or resp.json()
 
+            if "guard" in data:
+                # Central sets this customer's data guard (owner 2026-12-11); hidden on the client.
+                from sigzenbi.API.gateway import shared_library
+                shared_library.apply_from_central(data.get("guard"))
+
             if data.get("no_credential"):
                 # Central confirmed this identity has nothing to serve — back off instead
                 # of immediately re-polling (previously caused a tight, delay-free loop).

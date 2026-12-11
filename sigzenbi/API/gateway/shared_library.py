@@ -57,6 +57,28 @@ def _note_change(on):
 		pass
 
 
+def apply_from_central(value):
+	"""Central sends this customer's guard setting with every poll answer ("guard": 1/0, set per customer
+	in Central's Client Database Credential). Write it when it differs; one Error Log line per change.
+	Anything else (old Central sends nothing) changes nothing. Never raises."""
+	if value not in (0, 1, True, False):
+		return
+	try:
+		on = bool(value)
+		row = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = %s",
+							("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		if (True if not row else bool(frappe.utils.cint(row[0][0]))) == on:
+			return
+		frappe.db.set_single_value("SigzenBI Subscription Settings", "use_shared_gateway_library", int(on))
+		frappe.db.commit()
+		now = "ON" if on else "OFF"
+		frappe.cache().set_value(LAST_SEEN_KEY, now)
+		frappe.log_error(title=f"{SWITCH_LOG_TITLE} turned {now} by Sigzen Central",
+		                 message=f"'Use shared gateway library' set to {now} from Sigzen Central at {frappe.utils.now()}.")
+	except Exception:
+		pass
+
+
 def _module(name):
 	global _missing_logged
 	try:
