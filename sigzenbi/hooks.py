@@ -249,9 +249,10 @@ scheduler_events = {
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
 
-# default_log_clearing_doctypes = {
-# 	"Logging DocType Name": 30  # days to retain logs
-# }
+# The readable chat copy lives as long as the chat on the SigzenBI server (Log Settings, daily job)
+default_log_clearing_doctypes = {
+	"SigzenBI Chat Copy": 90,
+}
 
 
 # --- SigzenBI app card on the Desk apps screen (mirrors india_compliance) ---
