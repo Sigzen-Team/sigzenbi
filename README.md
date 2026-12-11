@@ -80,7 +80,7 @@ What reaches the SigzenBI hub, and for how long:
   names, to plan a query.
 - **AI chat.** The AI never receives result rows. In the chat and the dashboard builder,
   names from your data are replaced by placeholders before a question reaches the AI. The hub keeps a chat's figures for at most
-  5 minutes; after that the history keeps only the shape of each answer, with names
+  1 hour; after that the history keeps only the shape of each answer, with names
   masked. Chats and AI logs are deleted after 90 days.
 - **No database password.** Registration sends only the read-only database user's name; the
   hub uses its own token to reach this app's gateway.
