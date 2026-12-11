@@ -180,3 +180,30 @@ class TestQuotedIdentifiersAreTracked(unittest.TestCase):
             with self.subTest(sql):
                 allowed, reason = ok(sql)
                 self.assertTrue(allowed, reason)
+
+
+class TestNoLockingReads(unittest.TestCase):
+    """A chart query must never take a lock: a locking read can make an ERP user's save wait
+    or deadlock with it. Plain SELECTs read a snapshot and lock nothing."""
+
+    def test_locking_reads_are_refused(self):
+        for sql in (
+            "SELECT name FROM `tabSales Invoice` FOR SHARE",
+            "SELECT name FROM `tabSales Invoice` for  share",
+            "SELECT name FROM `tabSales Invoice` FOR UPDATE",
+            "SELECT name FROM `tabSales Invoice` LOCK IN SHARE MODE",
+            "SELECT GET_LOCK('x', 10)",
+            "SELECT RELEASE_ALL_LOCKS()",
+        ):
+            with self.subTest(sql):
+                allowed, _ = is_read_only_sql(sql)
+                self.assertFalse(allowed)
+
+    def test_share_as_a_name_or_word_still_works(self):
+        for sql in (
+            "SELECT customer, market_share FROM `tabCustomer`",
+            "SELECT name FROM `tabCustomer` WHERE remarks = 'for share holders'",
+        ):
+            with self.subTest(sql):
+                allowed, reason = is_read_only_sql(sql)
+                self.assertTrue(allowed, reason)

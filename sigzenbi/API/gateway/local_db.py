@@ -16,6 +16,12 @@ BLOCKED_KEYWORDS = re.compile(
 # SELECT ... INTO OUTFILE/DUMPFILE writes files to the DB server — block it explicitly.
 _INTO_FILE_RE = re.compile(r"\bINTO\s+(OUTFILE|DUMPFILE)\b", re.IGNORECASE)
 
+# A chart query must never take a lock: a locking read (FOR SHARE) or a named lock can make an
+# ERP user's save wait or deadlock with it. FOR UPDATE / LOCK IN SHARE MODE already hit
+# BLOCKED_KEYWORDS (UPDATE, LOCK); plain SELECTs read a snapshot and lock no rows.
+_LOCKING_RE = re.compile(
+	r"\bFOR\s+SHARE\b|\b(GET_LOCK|RELEASE_LOCK|RELEASE_ALL_LOCKS|IS_FREE_LOCK|IS_USED_LOCK)\b", re.IGNORECASE)
+
 # This gateway is meant for BI/analytics queries against business doctypes — it has no
 # legitimate reason to read Frappe's own auth/credential/session tables. A read-only
 # statement blocklist alone still allows e.g. `SELECT * FROM __Auth` (password hashes),
@@ -208,6 +214,9 @@ def is_read_only_sql(sql):
 
 	if _INTO_FILE_RE.search(executable_sql):
 		return False, "SELECT INTO OUTFILE/DUMPFILE is not allowed."
+
+	if _LOCKING_RE.search(executable_sql):
+		return False, "Locking reads are not allowed."
 
 	if _sensitive_table_used(executable_sql):
 		return False, "Querying Frappe's core auth/settings tables through this gateway is not allowed."
