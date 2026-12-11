@@ -117,16 +117,15 @@
   {
    "fieldname": "gateway_section",
    "fieldtype": "Section Break",
-   "hidden": 1,
-   "label": "Gateway"
+   "label": "Data Guard"
   },
   {
    "default": "1",
-   "description": "ON (default) = SQL check and member row security from the shared sigzen_gateway library, on top of the built-in check; BI's own connection, time cap and result format are kept. OFF = built-in gateway code only. Read on every query: turning it off is the rollback.",
+   "description": "ON: every SigzenBI query is checked by the shared data guard on this server (read only, allowed tables, each user's own ERPNext permissions) before it reads your data. Set by Sigzen; it can only be changed on the server by Sigzen support, and any change is written to the Error Log.",
    "fieldname": "use_shared_gateway_library",
    "fieldtype": "Check",
-   "hidden": 1,
-   "label": "Use shared gateway library"
+   "label": "Use shared gateway library",
+   "read_only": 1
   },
   {
    "fieldname": "data_limits_section",
@@ -151,7 +150,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-11 10:00:00.000000",
+ "modified": "2026-12-11 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "SigzenBI",
  "name": "SigzenBI Subscription Settings",
