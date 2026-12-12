@@ -71,9 +71,10 @@ SigzenBI hub. The hub cannot connect to your database.
 
 What reaches the SigzenBI hub, and for how long:
 
-- **Chart results.** The rows a chart needs pass through the hub to be drawn. They are not
-  cached: the hub holds them only while the chart is being drawn (at most the query time
-  limit plus one minute). Dashboards are not pre-loaded.
+- **Chart results.** The rows a chart needs pass through the hub to be drawn. The hub keeps
+  them in a cache for up to 24 hours, so a dashboard opens faster the next time. Each user has
+  their own cached copy, and a change in their ERPNext permissions stops the old copy from being
+  used. "Refresh data" on a dashboard reads your ERPNext again. Dashboards are not pre-loaded.
 - **Your users and their permissions.** Who may see which dashboard, and the ERPNext
   permission rules the hub needs to limit each member's charts to what they may see.
 - **Field and table names** of your ERPNext (not their contents). The AI chat also sees these
