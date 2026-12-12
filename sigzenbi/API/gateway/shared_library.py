@@ -1,27 +1,29 @@
 """Switch: SigzenBI Subscription Settings "Use shared gateway library" (SigzenAI Sprint 02 task 2.2; founder 2026-11-02).
 
-OFF (default): the built-in gateway code below runs exactly as before.
-ON: the SQL check and the member row-security composition come from the shared `sigzen_gateway`
-library (the same code SigzenAI runs). BI keeps its own connection, time cap, full result sets, error
-text, and its SHOW / DESCRIBE / information_schema queries.
+ON (default since 2026-12-08; a site that never saved the settings counts as ON): the SQL check and the member row-security composition come from the shared `sigzen_gateway`
+library (the same code SigzenAI runs), after the built-in check, for every SELECT / WITH that reads a table of the company
+database (with or without bound parameters). BI keeps its own connection, time cap, full result sets and error text.
+Metadata statements stay on the built-in check only (see `check_sql`).
+OFF: the built-in gateway code below runs exactly as before.
 ON but the library is missing: the built-in path runs and an Error Log is written; a query never
 fails because of the switch. The flag is read on every query, so turning it off is the rollback.
 """
 
 import importlib
-import re
 
 import frappe
 
-_INFO_SCHEMA = re.compile(r"\binformation_schema\b", re.IGNORECASE)
 _missing_logged = False
 
 
 def enabled():
 	try:
-		return bool(frappe.db.get_single_value("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		# get_single_value reads a missing row as 0; a missing row means "never saved" -> default ON
+		row = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = %s",
+							("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		return True if not row else bool(frappe.utils.cint(row[0][0]))
 	except Exception:
-		return False  # not migrated yet -> OFF
+		return False  # DB not reachable / not migrated -> built-in path (= OFF)
 
 
 def _module(name):
@@ -41,25 +43,35 @@ def _module(name):
 def check_sql(sql, params, db_name):
 	"""Run after the built-in check passed. Returns (sql_to_run, error, used_library).
 
-	Only plain SELECT / WITH queries without bound parameters go through the shared check. The
-	ORIGINAL sql runs, so answers are byte-identical to OFF: the library's re-render can change
-	meaning in MariaDB (DIV, REGEXP, '\\0' escapes, UTC_DATE …; security review 2026-11-17). The
-	shared check reads the SQL as MariaDB does (`--` without a space is minus-minus), and the
-	built-in check, which tracks quoted identifiers and `--` the same way, has already passed.
-	Parameterised and SHOW / DESCRIBE / information_schema queries keep the built-in check only, so
-	ON is never weaker than OFF. Any unexpected library error falls back to the built-in path
-	(= OFF behaviour) with an Error Log.
-	ponytail: sqlglot cannot parse %(x)s placeholders; no Central caller sends params today."""
+	Every SELECT / WITH that reads a company table goes through the shared check. The ORIGINAL sql runs, so answers
+	are byte-identical to OFF: the library's re-render can change meaning in MariaDB (DIV, REGEXP, '\\0' escapes,
+	UTC_DATE …; security review 2026-11-17). The shared check reads the SQL as MariaDB does (`--` without a space is
+	minus-minus), and the built-in check, which tracks quoted identifiers and `--` the same way, has already passed.
+	With bound parameters the check reads the statement the driver will run (values escaped in, as pymysql does);
+	the driver still binds them itself.
+
+	Built-in check only, so ON is never weaker than OFF: metadata the shared library does not parse or would refuse,
+	none of it a company table's rows: SHOW / DESCRIBE / EXPLAIN (Superset's and SQLAlchemy's introspection) and a
+	SELECT that reads only information_schema (refused there as another schema; its `DATABASE()` as a function).
+	Any unexpected library error falls back to the built-in path (= OFF behaviour) with an Error Log."""
 	from sigzenbi.API.gateway.local_db import _get_executable_sql
 
-	code = _get_executable_sql(sql).upper()
-	if params or not code.startswith(("SELECT", "WITH")) or _INFO_SCHEMA.search(code):
+	head = _get_executable_sql(sql).upper()
+	if "PROCESSLIST" in " ".join(head.split()):  # other sessions' query text: never shown, metadata or not
+		return None, "This query was refused by the gateway (processlist).", True
+	if not head.startswith(("SELECT", "WITH")):
 		return sql, None, False
 	sql_mod, scope_mod = _module("sql"), _module("scope")
 	if not (sql_mod and scope_mod):
 		return sql, None, False
 	try:
-		sql_mod.validate(sql, allowed_tables=scope_mod.allowed_tables(), db_name=db_name,
+		check = _as_run(sql, params) if params else sql
+	except (TypeError, KeyError, ValueError):
+		return sql, None, False  # placeholders and params do not match: the driver refuses it with its own error
+	try:
+		if _metadata_only(sql_mod, check):
+			return sql, None, False
+		sql_mod.validate(check, allowed_tables=scope_mod.allowed_tables(), db_name=db_name,
 						 limit=None, ansi_quotes=True)
 	except sql_mod.Refused as e:
 		return None, f"This query was refused by the gateway ({e.code}).", True
@@ -67,6 +79,28 @@ def check_sql(sql, params, db_name):
 		_log_library_error("check_sql")
 		return sql, None, False
 	return sql, None, True
+
+
+def _as_run(sql, params):
+	"""The statement the driver runs: pymysql's own escaping of each value, `%s` / `%(name)s` filled by Python's %."""
+	from pymysql.converters import escape_item
+
+	def lit(v):
+		return escape_item(v, "utf8mb4")
+
+	if isinstance(params, dict):
+		return sql % {k: lit(v) for k, v in params.items()}
+	return sql % tuple(lit(v) for v in params)
+
+
+def _metadata_only(sql_mod, sql):
+	"""True when every table the query reads is in information_schema (CTE names and DUAL aside)."""
+	try:
+		tree = sql_mod.sqlglot.parse_one(sql_mod._mariadb_dashes(sql), read=sql_mod.MySQLAnsiQuotes)
+	except Exception:
+		return False  # validate() refuses what it cannot parse
+	tables = [t for t in tree.find_all(sql_mod.exp.Table) if not (sql_mod._is_cte_ref(t) or sql_mod._is_dual(t))]
+	return bool(tables) and all(not t.catalog and str(t.db).lower() == "information_schema" for t in tables)
 
 
 def member_scope(doctypes, user):
