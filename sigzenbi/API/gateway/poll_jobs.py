@@ -26,6 +26,9 @@ DEFAULT_GATEWAY_WORKERS = 4
 # How long the listener waits for a free worker before refreshing its heartbeat (the heartbeat
 # TTL is 90 s, and a worker can be busy for minutes).
 SLOT_WAIT_S = 30
+# A replacement started by a stopping loop waits this long for the old one to release its lock:
+# the old one first finishes its ~25 s long-poll and lets running queries post their results.
+HANDOVER_WAIT_S = 60
 
 
 def _gateway_workers():
@@ -198,7 +201,7 @@ def _fetch_active_client_names():
 
 
 
-def _acquire_singleton_lock(client_name):
+def _acquire_singleton_lock(client_name, wait_s=0):
     """Take an EXCLUSIVE, process-lifetime lock for this client_name, or return None.
 
     THE REDIS HEARTBEAT IS NOT A MUTEX, and treating it as one is what put four loops per box
@@ -228,12 +231,19 @@ def _acquire_singleton_lock(client_name):
 
     safe = re.sub(r"[^A-Za-z0-9_.-]", "_", client_name or "")
     path = os.path.join(tempfile.gettempdir(), f"sigzen_poll_{frappe.local.site}_{safe}.lock")
+    import time
+
     handle = open(path, "w")
-    try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
-        return None
+    deadline = time.monotonic() + wait_s
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                handle.close()
+                return None
+            time.sleep(1)
     handle.write(str(os.getpid()))
     handle.flush()
     return handle
@@ -256,7 +266,7 @@ def poll_and_execute_jobs(client_name=None):
     # ONE LOOP PER client_name, enforced by the OS. See _acquire_singleton_lock: the Redis
     # heartbeat below is a liveness hint, not a mutex, and every deploy used to erase it and
     # fork a permanent duplicate. `_lock` must stay referenced for the life of the loop.
-    _lock = _acquire_singleton_lock(client_name)
+    _lock = _acquire_singleton_lock(client_name, wait_s=HANDOVER_WAIT_S)
     if _lock is None:
         frappe.logger("sigzen_gateway").info(
             f"poll loop for '{client_name}' already running elsewhere; this process is exiting."
@@ -295,8 +305,12 @@ def poll_and_execute_jobs(client_name=None):
         # Let running queries finish and post their results before the process exits.
         pool.shutdown(wait=True)
         if stopping.is_set():
-            # So the watchdog starts the replacement at its next tick, not 90 s later.
+            # Start the replacement now: the watchdog runs once per scheduler tick (4 min by
+            # default), and every chart opened meanwhile waited 2 min and came back empty.
+            # The replacement waits for our lock (HANDOVER_WAIT_S), so there is never a second
+            # loop; the heartbeat is cleared so the watchdog still respawns if it fails to start.
             frappe.cache().delete_value(heartbeat_key)
+            _reenqueue(client_name=client_name)
 
 
 def _listen(client_name, heartbeat_key, slots, pool, stopping):
@@ -372,6 +386,11 @@ def _listen(client_name, heartbeat_key, slots, pool, stopping):
             )
             resp.raise_for_status()
             data = resp.json().get("message") or resp.json()
+
+            if "guard" in data:
+                # Central sets this customer's data guard (owner 2026-12-11); hidden on the client.
+                from sigzenbi.API.gateway import shared_library
+                shared_library.apply_from_central(data.get("guard"))
 
             if data.get("no_credential"):
                 # Central confirmed this identity has nothing to serve — back off instead
@@ -469,72 +488,11 @@ def _execute_and_submit(central_url, client_name, secret, job):
         frappe.log_error(title="SigzenBI Submit Result Error", message=frappe.get_traceback())
 
 
-def run_materialize(client_name):
-    """Fetch the per-tenant materialize plan from Central (Task 3's
-    get_materialize_sql_list), run each query via the same read-only
-    execute_read_query() the live gateway path already uses (never a write
-    connection — see local_db.py), and push results to Central's
-    submit_materialized_result (Task 2). Per-query failures are logged and
-    skipped so one bad query doesn't abort the rest of the cycle.
-
-    Uses the same per-tenant gateway_secret (_secret) as pending_query/
-    submit_query_result — Central's get_materialize_sql_list/
-    submit_materialized_result now accept it too (see
-    query_gateway._authenticate_materialize_agent on Central, added
-    alongside this task: this agent has no reliable way to know the
-    db_password secret those endpoints originally required)."""
-    central_url = _central_url()
-    secret = _secret(client_name)
-
-    resp = requests.get(
-        f"{central_url}/api/method/sigzenbi_central.API.gateway.materialize_plan.get_materialize_sql_list",
-        params={"client_name": client_name},
-        headers={GATEWAY_SECRET_HEADER: secret},
-        timeout=35,
-    )
-    if resp.status_code != 200:
-        # Not resp.raise_for_status() — its error message embeds resp.url, which
-        # contains the secret as a query param; never let that reach a log.
-        frappe.log_error(
-            title="materialize: plan fetch failed",
-            message=f"client_name: {client_name}\nHTTP {resp.status_code}",
-        )
-        return
-    data = resp.json().get("message") or resp.json()
-
-    for q in (data or {}).get("queries", []):
-        sql = q.get("sql")
-        if not sql:
-            continue
-        success, columns, rows, error, columns_typed = execute_read_query(sql, q.get("params") or {})
-        if not success:
-            frappe.log_error(
-                title="materialize: query failed",
-                message=f"client_name: {client_name}\nSQL: {sql}\nError: {error}",
-            )
-            continue
-        try:
-            requests.post(
-                f"{central_url}/api/method/sigzenbi_central.API.gateway.submit_materialized_result.submit_materialized_result",
-                json={
-                    "client_name": client_name,
-                    "sql": sql,
-                    "columns": columns,
-                    "columns_typed": columns_typed,
-                    "rows": rows,
-                },
-                headers={GATEWAY_SECRET_HEADER: secret},
-                timeout=30,
-            )
-        except requests.exceptions.RequestException:
-            frappe.log_error(title="materialize: submit failed", message=f"client_name: {client_name}\nSQL: {sql}")
-
-
 def _candidate_client_names():
     """Every locally-known client_name identity this bench could be polling for —
     mirrors the exact enumeration check_and_start_polling_loop already does
     (primary + registered_client_names singleton + SigzenBI Users email prefixes),
-    so materialize_all_clients fans out over the SAME set, not a guessed one."""
+    so trigger_refresh checks the SAME set, not a guessed one."""
     names = []
     primary = _client_name()
     if primary:
@@ -557,20 +515,6 @@ def _candidate_client_names():
             if prefix and prefix not in names:
                 names.append(prefix)
     return names
-
-
-def materialize_all_clients():
-    """Scheduled fan-out (hooks.py cron). Per-client try/except so one tenant's
-    failure (offline Central, bad query, etc.) doesn't stop the rest."""
-    candidates = _candidate_client_names()
-    active = _fetch_active_client_names()
-    names = [n for n in candidates if n in active] if active is not None else candidates
-
-    for name in names:
-        try:
-            run_materialize(name)
-        except Exception:
-            frappe.log_error(title=f"materialize failed for {name}", message=frappe.get_traceback())
 
 
 def _reenqueue(client_name=None):

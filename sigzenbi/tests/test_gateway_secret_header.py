@@ -21,16 +21,6 @@ class TestGatewaySecretHeader(unittest.TestCase):
             return resp
         return _g
 
-    def test_materialize_plan_fetch_sends_secret_as_header(self):
-        calls = []
-        with patch(_PJ + "_central_url", return_value="https://c.test"), \
-             patch(_PJ + "_secret", return_value="S"), \
-             patch("requests.get", side_effect=self._get(calls, SimpleNamespace(status_code=500))), \
-             patch.object(frappe, "log_error"):
-            poll_jobs.run_materialize("A")
-        self.assertNotIn("secret", calls[0]["params"])
-        self.assertEqual(calls[0]["headers"][H], "S")
-
     def test_active_names_fetch_sends_secret_as_header(self):
         calls = []
         resp = SimpleNamespace(raise_for_status=lambda: None, json=lambda: {"message": {"client_names": ["A"]}})

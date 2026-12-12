@@ -106,6 +106,23 @@ def _wire_site_config(db_name, user, password):
     update_site_config("sigzen_local_db_password", password)
 
 
+def ensure_ro_user():
+    """The read-only user's name, provisioning it first if this site isn't wired to it yet;
+    None when it cannot be provisioned (no root access). Registration sends only this name."""
+    user = ro_user()
+    if frappe.conf.get("sigzen_local_db_user") == user and frappe.conf.get("sigzen_local_db_password"):
+        return user
+    try:
+        out = run()
+    except Exception:
+        out = {"status": "error", "reason": frappe.get_traceback()}
+    if (out or {}).get("status") == "ok":
+        return user
+    frappe.log_error(title="SigzenBI: read-only DB user not provisioned",
+                     message=f"Gateway keeps using the schema owner until it is. {(out or {}).get('reason')}")
+    return None
+
+
 def run():
     db_name = frappe.conf.db_name
     user = ro_user()

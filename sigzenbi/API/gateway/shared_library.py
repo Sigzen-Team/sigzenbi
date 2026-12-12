@@ -14,6 +14,10 @@ import importlib
 import frappe
 
 _missing_logged = False
+# The switch is hidden and can be changed without the form (a server command writes the row directly),
+# so a change is noticed where it is read, on the next query, and written to the Error Log (owner 2026-12-11).
+LAST_SEEN_KEY = "sigzenbi:gateway_switch_last_seen"
+SWITCH_LOG_TITLE = "SigzenBI gateway switch"
 
 
 def enabled():
@@ -21,9 +25,58 @@ def enabled():
 		# get_single_value reads a missing row as 0; a missing row means "never saved" -> default ON
 		row = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = %s",
 							("SigzenBI Subscription Settings", "use_shared_gateway_library"))
-		return True if not row else bool(frappe.utils.cint(row[0][0]))
+		on = True if not row else bool(frappe.utils.cint(row[0][0]))
 	except Exception:
 		return False  # DB not reachable / not migrated -> built-in path (= OFF)
+	_note_change(on)
+	return on
+
+
+def _note_change(on):
+	"""One Error Log line when the switch differs from what the last query saw (or is OFF when first
+	seen). Never fails a query."""
+	try:
+		cache = frappe.cache()
+		last = cache.get_value(LAST_SEEN_KEY)
+		now = "ON" if on else "OFF"
+		if last == now or (last is None and on):
+			if last is None:
+				cache.set_value(LAST_SEEN_KEY, now)
+			return
+		cache.set_value(LAST_SEEN_KEY, now)
+		by = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = 'modified_by'",
+		                   ("SigzenBI Subscription Settings",))
+		frappe.log_error(
+			title=f"{SWITCH_LOG_TITLE} turned {now}",
+			message=(f"'Use shared gateway library' is now {now} (was {last or 'not seen yet'}), noticed on a query at "
+			         f"{frappe.utils.now()}. Settings last saved by: {by[0][0] if by else 'unknown'}. A change made by a "
+			         "server command shows no user here; check the server's command history. OFF means the built-in "
+			         "gateway check only (rollback); turn it back ON in the same way."),
+		)
+	except Exception:
+		pass
+
+
+def apply_from_central(value):
+	"""Central sends this customer's guard setting with every poll answer ("guard": 1/0, set per customer
+	in Central's Client Database Credential). Write it when it differs; one Error Log line per change.
+	Anything else (old Central sends nothing) changes nothing. Never raises."""
+	if value not in (0, 1, True, False):
+		return
+	try:
+		on = bool(value)
+		row = frappe.db.sql("SELECT value FROM `tabSingles` WHERE doctype = %s AND field = %s",
+							("SigzenBI Subscription Settings", "use_shared_gateway_library"))
+		if (True if not row else bool(frappe.utils.cint(row[0][0]))) == on:
+			return
+		frappe.db.set_single_value("SigzenBI Subscription Settings", "use_shared_gateway_library", int(on))
+		frappe.db.commit()
+		now = "ON" if on else "OFF"
+		frappe.cache().set_value(LAST_SEEN_KEY, now)
+		frappe.log_error(title=f"{SWITCH_LOG_TITLE} turned {now} by Sigzen Central",
+		                 message=f"'Use shared gateway library' set to {now} from Sigzen Central at {frappe.utils.now()}.")
+	except Exception:
+		pass
 
 
 def _module(name):

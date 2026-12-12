@@ -12,8 +12,8 @@ SigzenBI is a hosted analytics service for ERPNext. This app is the piece that r
 - serves the SigzenBI portal (dashboards, team management, billing, AI chat) on your own
   domain, so your users never leave your site,
 - runs analytics queries **locally, read-only, against your own database** and returns only
-  the result sets — your database is never exposed to the internet and the hub never
-  receives a database credential.
+  the result sets to the hub, which draws the charts — your database is never exposed to
+  the internet and no database password is sent to the hub (see "How your data is handled").
 
 ## Requirements
 
@@ -66,8 +66,30 @@ Set per site in `sites/<site>/site_config.json`:
 ## How your data is handled
 
 Queries run on your own bench, read-only, against your own database. The hub sends the SQL
-for a chart and receives rows back; it never holds your database credentials and cannot
-connect to your database. The gateway enforces read-only access in software *and* through a
+for a chart and receives the result rows back to draw it, so chart results do reach the
+SigzenBI hub. The hub cannot connect to your database.
+
+What reaches the SigzenBI hub, and for how long:
+
+- **Chart results.** The rows a chart needs pass through the hub to be drawn. The hub keeps
+  them in a cache for up to 24 hours, so a dashboard opens faster the next time. Each user has
+  their own cached copy, and a change in their ERPNext permissions stops the old copy from being
+  used. "Refresh data" on a dashboard reads your ERPNext again. Dashboards are not pre-loaded.
+- **Your users and their permissions.** Who may see which dashboard, and the ERPNext
+  permission rules the hub needs to limit each member's charts to what they may see.
+- **Field and table names** of your ERPNext (not their contents). The AI chat also sees these
+  names, to plan a query.
+- **AI chat.** The AI never receives result rows. In the chat and the dashboard builder,
+  names from your data are replaced by placeholders before a question reaches the AI. The hub keeps a chat's figures for at most
+  1 hour; after that the history keeps only the shape of each answer, with names
+  masked. Chats and AI logs are deleted after 90 days.
+- **No database password.** Registration sends only the read-only database user's name; the
+  hub uses its own token to reach this app's gateway.
+
+Your admin controls (SigzenBI Subscription Settings, "Data Limits"): block all HR, payroll
+and contact data from SigzenBI, and the most rows one query may return (50,000 by default).
+
+The gateway enforces read-only access in software *and* through a
 `SELECT`-only database user, and refuses queries against Frappe's authentication, session,
 and credential tables.
 

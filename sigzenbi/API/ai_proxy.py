@@ -554,10 +554,17 @@ def _send_chat(method, message, chat_id, edit=None, turn_key=None):
 	if turn_key:
 		# The page's key for this send: it polls turn_progress / presses stop_turn with it.
 		payload["turn_key"] = str(turn_key)[:64]
-	return _call_central_ai(
+	resp = _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.{method}",
 		payload=payload, method="POST", timeout=180,
 	)
+	if isinstance(resp, dict) and resp.get("chat_id") and resp.get("turn_id"):
+		from sigzenbi.API import chat_copy
+
+		chat_copy.save_question(chat_user, resp["chat_id"], resp["turn_id"], payload["message"])
+		chat_copy.save_answer(chat_user, resp["chat_id"], resp["turn_id"],
+		                      [e for e in resp.get("events") or [] if e.get("type") not in ("user", "cost")])
+	return resp
 
 
 @frappe.whitelist(allow_guest=True)
@@ -588,10 +595,16 @@ def _submit_turn(method, message, chat_id, edit, turn_id, retry_of=None):
 		payload["turn_id"] = str(turn_id)[:64]
 	if retry_of:  # Retry button: Central validates format + ownership
 		payload["retry_of"] = str(retry_of)[:64]
-	return _call_central_ai(
+	resp = _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.{method}",
 		payload=payload, method="POST", timeout=15,
 	)
+	if isinstance(resp, dict):
+		# The user's own words, kept on this site (the SigzenBI server stores them hidden)
+		from sigzenbi.API import chat_copy
+
+		chat_copy.save_question(chat_user, resp.get("chat_id"), resp.get("turn_id"), payload["message"])
+	return resp
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -612,12 +625,19 @@ def poll_turn(turn_id=None, after=0, client_name=None, **kwargs):
 	from frappe.utils import cint
 
 	chat_user = _proxy_auth()
-	return _call_central_ai(
+	resp = _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.poll_turn",
 		payload={"client_name": _get_client_name(), "chat_user": chat_user,
 		         "turn_id": turn_id or "", "after": cint(after)},
 		method="GET", timeout=10,
 	)
+	result = resp.get("result") if isinstance(resp, dict) else None
+	if isinstance(result, dict) and resp.get("status") == "Done":
+		# The finished answer in full, kept on this site before the SigzenBI server hides it
+		from sigzenbi.API import chat_copy
+
+		chat_copy.save_answer(chat_user, result.get("chat_id"), result.get("turn_id"), result.get("events") or [])
+	return resp
 
 
 @frappe.whitelist(allow_guest=True)
@@ -631,10 +651,12 @@ def list_chats(client_name=None, limit=25, offset=0, product=None, q=None, **kwa
 		payload["product"] = product
 	if q:
 		payload["q"] = q
-	return _call_central_ai(
+	from sigzenbi.API import chat_copy
+
+	return chat_copy.restore_list(chat_user, _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.list_chats",
 		payload=payload, method="GET", timeout=30,
-	)
+	))
 
 
 @frappe.whitelist(allow_guest=True)
@@ -747,11 +769,13 @@ def get_chat(chat_id=None, client_name=None, **kwargs):
 	chat_user = _proxy_auth()
 	if not chat_id:
 		frappe.throw(_("chat_id is required."))
-	return _call_central_ai(
+	from sigzenbi.API import chat_copy
+
+	return chat_copy.restore_chat(chat_user, _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.get_chat",
 		payload={"client_name": _get_client_name(), "chat_user": chat_user, "chat_id": chat_id},
 		method="GET", timeout=60,
-	)
+	))
 
 
 @frappe.whitelist(allow_guest=True)
@@ -759,8 +783,12 @@ def delete_chat(chat_id=None, client_name=None, **kwargs):
 	chat_user = _proxy_auth()
 	if not chat_id:
 		frappe.throw(_("chat_id is required."))
-	return _call_central_ai(
+	resp = _call_central_ai(
 		f"{_get_central_base()}api/method/sigzenbi_central.API.ai_chat.chat_api.delete_chat",
 		payload={"client_name": _get_client_name(), "chat_user": chat_user, "chat_id": chat_id},
 		method="POST", timeout=30,
 	)
+	from sigzenbi.API import chat_copy
+
+	chat_copy.forget_chat(chat_user, chat_id)
+	return resp

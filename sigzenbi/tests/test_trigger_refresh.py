@@ -40,10 +40,9 @@ class TestTriggerRefreshHostedIdentities(unittest.TestCase):
 		with patch("frappe.enqueue") as mock_enqueue:
 			result = trigger_refresh(client_name=HOSTED, secret=self._valid_secret())
 
-		self.assertEqual(result, {"queued": True})
-		mock_enqueue.assert_called_once_with(
-			"sigzenbi.API.gateway.poll_jobs.run_materialize", client_name=HOSTED
-		)
+		# accepted, but nothing is pre-loaded any more (FR-BPRV-004)
+		self.assertEqual(result, {"queued": False})
+		mock_enqueue.assert_not_called()
 
 	def test_unknown_client_name_rejected_even_with_valid_secret(self):
 		bogus = "definitely-not-a-hosted-client-name-xyz"

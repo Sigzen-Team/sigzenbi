@@ -21,7 +21,10 @@
   "column_break_kcem",
   "sigzenbi_erp_link",
   "gateway_section",
-  "use_shared_gateway_library"
+  "use_shared_gateway_library",
+  "data_limits_section",
+  "block_hr_data",
+  "max_query_rows"
  ],
  "fields": [
   {
@@ -124,12 +127,31 @@
    "fieldtype": "Check",
    "hidden": 1,
    "label": "Use shared gateway library"
+  },
+  {
+   "fieldname": "data_limits_section",
+   "fieldtype": "Section Break",
+   "label": "Data Limits"
+  },
+  {
+   "fieldname": "block_hr_data",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Block HR, Payroll and Contact Data",
+   "description": "Ticked: SigzenBI charts and the hub cannot read any table of the HR, Payroll or Contacts modules."
+  },
+  {
+   "fieldname": "max_query_rows",
+   "fieldtype": "Int",
+   "default": "50000",
+   "label": "Most Rows per Query",
+   "description": "A bigger result is cut to this many rows. Empty or 0 means 50,000."
   }
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-26 10:00:00.000000",
+ "modified": "2026-12-11 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "SigzenBI",
  "name": "SigzenBI Subscription Settings",

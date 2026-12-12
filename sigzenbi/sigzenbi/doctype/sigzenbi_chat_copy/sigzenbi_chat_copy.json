@@ -1,0 +1,30 @@
+{
+ "actions": [],
+ "autoname": "field:turn_id",
+ "creation": "2026-12-11 16:00:00.000000",
+ "description": "The readable copy of a user's own SigzenBI chat turn, kept on this site only. The SigzenBI server keeps names and figures hidden; this copy shows the user their own words again. Deleted after 90 days.",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["chat_user", "chat_id", "turn_id", "question", "events"],
+ "fields": [
+  {"fieldname": "chat_user", "fieldtype": "Data", "in_list_view": 1, "label": "Chat User", "read_only": 1, "search_index": 1},
+  {"fieldname": "chat_id", "fieldtype": "Data", "in_list_view": 1, "label": "Chat", "read_only": 1, "search_index": 1},
+  {"fieldname": "turn_id", "fieldtype": "Data", "label": "Turn", "read_only": 1, "unique": 1},
+  {"fieldname": "question", "fieldtype": "Long Text", "label": "Question", "read_only": 1},
+  {"fieldname": "events", "fieldtype": "Long Text", "label": "Answer (JSON)", "read_only": 1}
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-11 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "SigzenBI",
+ "name": "SigzenBI Chat Copy",
+ "owner": "Administrator",
+ "permissions": [
+  {"delete": 1, "read": 1, "report": 1, "role": "System Manager"}
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

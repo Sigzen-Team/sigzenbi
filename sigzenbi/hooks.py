@@ -174,9 +174,7 @@ scheduler_events = {
 	"all": [
 		"sigzenbi.API.gateway.poll_jobs.check_and_start_polling_loop"
 	],
-	"cron": {
-		"0 * * * *": ["sigzenbi.API.gateway.poll_jobs.materialize_all_clients"],
-	},
+	# no hourly pre-load of chart results to Central (FR-BPRV-004)
 }
 
 # Testing
@@ -251,9 +249,10 @@ scheduler_events = {
 # Automatically update python controller files with type annotations for this app.
 # export_python_type_annotations = True
 
-# default_log_clearing_doctypes = {
-# 	"Logging DocType Name": 30  # days to retain logs
-# }
+# The readable chat copy lives as long as the chat on the SigzenBI server (Log Settings, daily job)
+default_log_clearing_doctypes = {
+	"SigzenBI Chat Copy": 90,
+}
 
 
 # --- SigzenBI app card on the Desk apps screen (mirrors india_compliance) ---

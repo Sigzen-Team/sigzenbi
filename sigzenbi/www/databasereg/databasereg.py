@@ -49,17 +49,18 @@ def _masked_db_config():
         "db_host": frappe.conf.get("db_host") or "127.0.0.1",
         "db_name": "(configured automatically)",
         "db_user": "(configured automatically)",
-        "db_password": "",
     }
 
 
 def _get_client_site_db_config():
-	"""Database credentials from this client bench site (sites/<site>/site_config.json)."""
+	"""What registration tells Central about this site's database. Never a password
+	(FR-BPRV-003): Central mints its own connection token, and the gateway runs queries here
+	with the read-only user. db_user names that user when it exists, else the schema."""
+	from sigzenbi.install.setup_readonly_db import ensure_ro_user
 	return {
 		"db_host": frappe.conf.get("db_host") or "127.0.0.1",
 		"db_name": frappe.conf.db_name,
-		"db_user": frappe.conf.get("db_user") or frappe.conf.db_name,
-		"db_password": frappe.conf.db_password,
+		"db_user": ensure_ro_user() or frappe.conf.db_name,
 	}
 
 
@@ -69,7 +70,6 @@ def _inject_client_db_fields(html):
 		"db_host": "{{ auto_db_host }}",
 		"db_name": "{{ auto_db_name }}",
 		"db_user": "{{ auto_db_user }}",
-		"db_password": "{{ auto_db_password }}",
 		"client_name": "{{ auto_client_name }}",
 	}
 	for field, jinja_value in field_map.items():
@@ -90,7 +90,7 @@ def _inject_client_db_fields(html):
 	# in devtools, and the endpoint can be POSTed directly. The half that actually holds is
 	# in get_database_credentials below, which re-derives these server-side and ignores
 	# whatever the browser sent.
-	for _field in ("db_host", "db_name", "db_user", "db_password", "client_name"):
+	for _field in ("db_host", "db_name", "db_user", "client_name"):
 		html = re.sub(
 			rf'(<input(?![^>]*\breadonly\b)[^>]*name="{_field}")',
 			r'\1 readonly',
@@ -99,14 +99,6 @@ def _inject_client_db_fields(html):
 			flags=re.IGNORECASE | re.DOTALL,
 		)
 
-	# C5: a non-technical buyer must never see their DB password in plaintext. Force the
-	# db_password input to type="password" (masked); the value stays auto-filled/submittable.
-	def _mask_pw(m):
-		tag = m.group(0)
-		if re.search(r'\btype=', tag, re.IGNORECASE):
-			return re.sub(r'\btype="[^"]*"', 'type="password"', tag, count=1, flags=re.IGNORECASE)
-		return tag[:6] + ' type="password"' + tag[6:]
-	html = re.sub(r'<input[^>]*name="db_password"[^>]*>', _mask_pw, html, count=1, flags=re.IGNORECASE | re.DOTALL)
 	return html
 
 
@@ -149,7 +141,6 @@ def get_context(context):
     # Display-only, masked. The real values are read server-side on submit -- never rendered.
     db_config = _masked_db_config()
     context.auto_db_name = db_config["db_name"]
-    context.auto_db_password = db_config["db_password"]
     context.auto_db_host = db_config["db_host"]
     context.auto_db_user = db_config["db_user"]
 
@@ -269,7 +260,6 @@ def get_local_site_db_config():
         "db_host": cfg["db_host"],
         "db_name": cfg["db_name"],
         "db_user": cfg["db_user"],
-        "db_password": cfg["db_password"],
         "db_type": "mariadb",
         "client_port": client_port,
     }
@@ -370,6 +360,7 @@ def get_database_credentials(**kwargs):
         # Same shape as client_url/client_site_port immediately above: the client site is
         # the source of truth for facts about the client site.
         kwargs.update(_get_client_site_db_config())
+        kwargs.pop("db_password", None)   # whatever the browser sent: no password ever leaves
 
         url = f"{base_url}api/method/sigzenbi_central.API.fetch_database_credentials.get_database_credentials"
         from sigzenbi.utils import call_central_api
