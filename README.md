@@ -86,8 +86,9 @@ What reaches the SigzenBI hub, and for how long:
 - **No database password.** Registration sends only the read-only database user's name; the
   hub uses its own token to reach this app's gateway.
 
-Your admin controls (SigzenBI Subscription Settings, "Data Limits"): block all HR, payroll
-and contact data from SigzenBI, and the most rows one query may return (50,000 by default).
+Each user sees only the records their own ERPNext permissions allow, HR and payroll included.
+Your admin can set the most rows one query may return (SigzenBI Subscription Settings,
+"Data Limits"; 50,000 by default).
 
 The gateway enforces read-only access in software *and* through a
 `SELECT`-only database user, and refuses queries against Frappe's authentication, session,
