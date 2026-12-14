@@ -294,40 +294,11 @@ def _normalize_params(params):
 
 
 SETTINGS = "SigzenBI Subscription Settings"
-# FR-BPRV-007: what the admin switch blocks, by ERPNext module, so a new HR DocType is covered too
-ADMIN_BLOCKED_MODULES = ("HR", "Payroll", "Contacts")
 DEFAULT_ROW_LIMIT = 50000      # owner 2026-12-11 (spec FR-BPRV-007); a setting overrides it
-_BLOCKED_KEY = "sigzenbi:admin_blocked_tables"
-_BLOCKED_TTL = 300             # seconds; a new DocType or a switch change counts within 5 minutes
 
 
 def _setting(field):
 	return frappe.db.get_single_value(SETTINGS, field)
-
-
-def forget_limits():
-	frappe.cache().delete_value(_BLOCKED_KEY)
-
-
-def _admin_blocked_tables():
-	tables = frappe.cache().get_value(_BLOCKED_KEY)
-	if tables is None:
-		tables = ["tab" + n.lower() for n in frappe.get_all(
-			"DocType", {"module": ["in", ADMIN_BLOCKED_MODULES]}, pluck="name")]
-		frappe.cache().set_value(_BLOCKED_KEY, tables, expires_in_sec=_BLOCKED_TTL)
-	return set(tables)
-
-
-def blocked_by_admin(sql):
-	"""An error text when the admin blocked HR/payroll/contact data and `sql` reads it, else None.
-	Off by default (owner 2026-12-11): nothing changes until an admin ticks the box."""
-	if not frappe.utils.cint(_setting("block_hr_data")):
-		return None
-	blocked = _admin_blocked_tables()
-	# the lexed text: a quote inside a string or comment must not hide a table name
-	if any(ident.lower() in blocked for ident in _identifiers(_scannable_sql(sql))):
-		return "This data (HR, payroll or contacts) is blocked by your admin in SigzenBI settings."
-	return None
 
 
 def row_limit():
@@ -352,9 +323,6 @@ def execute_read_query(sql, params=None):
 	"""
 	ok, err = is_read_only_sql(sql)
 	if not ok:
-		return False, [], [], err, []
-	err = blocked_by_admin(sql)
-	if err:
 		return False, [], [], err, []
 
 	try:
